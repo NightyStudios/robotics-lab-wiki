@@ -68,6 +68,7 @@ export function bindPlywoodDownload(root) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     download.disabled = true;
+    delete status.dataset.state;
     status.textContent = 'Собираем архив…';
     try {
       const widths = Object.fromEntries(controls.map(input => [input.name, input.valueAsNumber]));
@@ -85,6 +86,7 @@ export function bindPlywoodDownload(root) {
         ? 'Архив готов. Часть треугольников вынесена за стенки. Проверьте габариты раскладки.'
         : shifted ? 'Архив готов. Некоторые детали сдвинуты, чтобы контуры не пересекались.' : 'Архив готов.';
     } catch (error) {
+      status.dataset.state = 'error';
       status.textContent = error.message || 'Не удалось подготовить архив.';
     } finally {
       download.disabled = false;

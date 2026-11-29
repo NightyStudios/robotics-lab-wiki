@@ -271,6 +271,7 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
 }
 .kerf-download button:disabled { opacity: .6; cursor: wait; }
 .kerf-status { margin: 0; font-size: .85em; color: var(--muted); }
+.kerf-status[data-state="error"] { color: #ffaaaa; }
 .kerf-status:empty { display: none; }
 .article-next {
   margin-block-start: 2.9rem; padding-block-start: clamp(2rem, 5vw, 2.5rem);

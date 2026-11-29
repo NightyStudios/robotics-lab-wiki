@@ -49,7 +49,7 @@ function compensate(contour, delta) {
   if (!Clipper.Orientation(source)) source.reverse();
   const paths = offsetPaths([source], delta);
   if (paths.length !== 1 || !Clipper.Orientation(paths[0])) {
-    throw new Error('При такой ширине реза один из пазов исчезает или распадается. Уменьшите значение.');
+    throw new Error('При такой ширине реза один из пазов не может быть вырезан. Уменьшите значение.');
   }
   return { id: contour.id, path: paths[0] };
 }
