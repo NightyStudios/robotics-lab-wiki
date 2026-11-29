@@ -263,8 +263,13 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
   border: 1px solid var(--rule); border-radius: .5rem; background: var(--sheet);
 }
 .kerf-control { display: grid; grid-template-columns: 1fr auto; gap: .4rem .75rem; }
-.kerf-control output { color: var(--accent); font: .9em var(--font-code); }
-.kerf-control input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
+.kerf-control label { align-self: center; }
+.kerf-value { display: flex; align-items: center; gap: .35rem; color: var(--muted); font: .9em var(--font-code); }
+.kerf-value input {
+  inline-size: 5ch; padding: .15rem .25rem; border: 1px solid var(--rule); border-radius: .25rem;
+  background: var(--inset); color: var(--accent); font: inherit; text-align: end;
+}
+.kerf-control input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
 .kerf-download button {
   justify-self: start; padding: .55rem .9rem; border: 0; border-radius: .3rem;
   background: var(--accent); color: var(--accent-ink); font: 600 .9em var(--font-body); cursor: pointer;
@@ -276,12 +281,15 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
 .article-next {
   margin-block-start: 2.9rem; padding-block-start: clamp(2rem, 5vw, 2.5rem);
   border-block-start: 1px solid var(--rule);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem;
 }
+.next-arm-zone { inline-size: 100%; }
 .next-arm-rig {
   --rig-width: clamp(11rem, 67vw, 24rem);
   position: relative; isolation: isolate;
   inline-size: var(--rig-width); max-inline-size: 100%; aspect-ratio: 12 / 7; margin-inline: auto;
 }
+.next-arm-rig[data-mirrored] { --rest-sign-x: 45.21%; --rest-sign-yaw: 16deg; --rest-sign-roll: 4deg; }
 .next-arm-rig::before {
   content: ''; position: absolute; inset-inline-start: 1%; inset-block-end: 1%;
   inline-size: 25%; block-size: 11%; pointer-events: none;
@@ -291,19 +299,31 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
   display: block; position: absolute; inset: 0; z-index: 1;
   inline-size: 100%; block-size: 100%; pointer-events: none; user-select: none;
 }
+.next-arm-rig[data-mirrored] :is(.next-arm-poster, .next-arm-canvas) { transform: scaleX(-1); }
+.next-arm-rig[data-mirrored]::before { inset-inline: auto 1%; }
 .next-arm-canvas, .next-arm-rig[data-live] .next-arm-poster { visibility: hidden; }
 .next-arm-rig[data-live] .next-arm-canvas { visibility: visible; }
 @media (min-width: 48rem) {
-  .next-arm-rig { margin-inline: 4rem auto; }
+  .article-next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; padding-block-start: 0; }
+  .next-arm-zone {
+    grid-column: 2; min-inline-size: 0;
+    padding-block: clamp(2rem, 5vw, 2.5rem) 1rem;
+  }
+  .next-arm-zone:has(> .next-arm-rig[data-mirrored]) { grid-column: 1; }
+  .next-arm-rig { inline-size: min(24rem, calc(100% - .5rem)); }
+  .next-arm-canvas {
+    inset: auto; inset-inline-start: -8%; inset-block-start: -12%;
+    inline-size: 116%; block-size: 152%;
+  }
 }
 .next-sign {
-  position: absolute; inset-inline-start: var(--sign-x, 54.79%); inset-block-start: var(--sign-y, 42.67%);
+  position: absolute; inset-inline-start: var(--sign-x, var(--rest-sign-x, 54.79%)); inset-block-start: var(--sign-y, 42.67%);
   z-index: 2;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .7rem;
-  inline-size: max-content; min-inline-size: min(8.25rem, 75%); max-inline-size: min(16rem, 82%);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); gap: .2rem .7rem;
+  inline-size: min(15.5rem, 86%); block-size: 5.875rem;
   transform-origin: 50% 100%;
   transform: translate(-50%, -100%) perspective(32rem)
-    rotateY(var(--sign-yaw, -16deg)) rotateX(var(--sign-pitch, 9deg)) rotateZ(var(--sign-roll, -4deg));
+    rotateY(var(--sign-yaw, var(--rest-sign-yaw, -16deg))) rotateX(var(--sign-pitch, 9deg)) rotateZ(var(--sign-roll, var(--rest-sign-roll, -4deg)));
   padding: .65rem clamp(.65rem, 1.6vw, 1rem) .75rem;
   border: 1px solid #829eae; border-radius: .2rem;
   color: var(--accent-active); background: #305263; text-decoration: none;
@@ -314,9 +334,12 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
 .next-label { grid-column: 1 / -1; font-size: .72rem; line-height: 1.25; color: var(--muted); }
 .next-sign strong {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-  font-size: clamp(.98rem, 2.1vw, 1.28rem); line-height: 1.25; overflow-wrap: anywhere;
+  align-self: center; font-size: clamp(.98rem, 2.1vw, 1.28rem); line-height: 1.25; overflow-wrap: anywhere;
 }
 .next-arrow { align-self: center; line-height: 1; }
+.next-arm-rig[data-mirrored] .next-sign { grid-template-columns: auto minmax(0, 1fr); }
+.next-arm-rig[data-mirrored] .next-arrow { grid-column: 1; grid-row: 2; }
+.next-arm-rig[data-mirrored] .next-sign strong { grid-column: 2; grid-row: 2; }
 .next-sign:focus-visible { outline-offset: 3px; }
 .article-head { margin-block-end: .9375rem; }
 .article-head h1 {
@@ -384,6 +407,20 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
 .article-figure img { display: block; }
 .article-figure:has(.article-photo) { max-inline-size: min(100%, 34rem); }
 .article-figure .article-photo { max-block-size: 28rem; margin-inline: auto; }
+.photo-viewer {
+  position: fixed; inset: 0; inline-size: 100%; block-size: 100%; max-inline-size: none; max-block-size: none;
+  margin: 0; padding: clamp(.75rem, 3vw, 2rem); border: 0; background: transparent;
+}
+.photo-viewer[open] { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+.photo-viewer::backdrop { background: #101921f2; }
+.photo-viewer img { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; }
+.photo-viewer form { position: absolute; inset-block-start: 1rem; inset-inline-end: 1rem; }
+.photo-viewer button {
+  display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0;
+  border: 1px solid var(--rule); border-radius: .35rem; background: var(--sheet);
+  color: var(--ink); font: 1.65rem/1 var(--font-body); cursor: pointer;
+}
+html:has(.photo-viewer[open]) { overflow: hidden; }
 .article-figure figcaption {
   margin-block-start: .45rem; color: var(--muted); text-align: center;
   font-size: .875em; line-height: 1.45; overflow-wrap: anywhere;

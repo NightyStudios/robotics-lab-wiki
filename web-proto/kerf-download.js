@@ -1,7 +1,10 @@
 import { zipSync, strToU8 } from './lib/fflate.js';
 import { arrangeContours, maxKerf, writeDxf } from './kerf-geometry.js';
 
-const materials = ['10', '4'];
+const materials = [
+  { thickness: '10', limit: maxKerf },
+  { thickness: '4', limit: 3.99 },
+];
 const drawingName = thickness => 'Plywood ' + thickness + 'mm.dxf';
 const version = new URL(import.meta.url).search;
 const formatWidth = new Intl.NumberFormat('ru', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -14,17 +17,18 @@ async function fetchDrawingAsset(name) {
 }
 
 export async function createPlywoodZip(widths, load = fetchDrawingAsset) {
-  for (const width of materials.map(thickness => widths[thickness])) {
-    if (!Number.isFinite(width) || width < 0 || width > maxKerf) {
-      throw new Error('Укажите ширину реза от 0 до 5 мм.');
+  for (const { thickness, limit } of materials) {
+    const width = widths[thickness];
+    if (!Number.isFinite(width) || width < 0 || width > limit) {
+      throw new Error('Фанера ' + thickness + ' мм. Укажите ширину реза от 0 до ' + formatWidth.format(limit) + ' мм.');
     }
   }
-  const data = materials.some(thickness => widths[thickness] > 0)
+  const data = materials.some(({ thickness }) => widths[thickness] > 0)
     ? await (await load('cut-contours.json')).json() : null;
   const files = {};
   let shifted = 0;
   let relocated = 0;
-  for (const thickness of materials) {
+  for (const { thickness } of materials) {
     const filename = drawingName(thickness);
     if (widths[thickness] === 0) {
       files[filename] = new Uint8Array(await (await load(filename)).arrayBuffer());
@@ -44,25 +48,42 @@ export async function createPlywoodZip(widths, load = fetchDrawingAsset) {
 
 export function bindPlywoodDownload(root) {
   root.innerHTML = '<form class="kerf-download" aria-label="Настройка ширины реза">'
-    + materials.map(thickness => '<div class="kerf-control"><label for="kerf-' + thickness + '">Фанера ' + thickness
-      + ' мм</label><output for="kerf-' + thickness + '"></output><input type="range" id="kerf-'
-      + thickness + '" name="' + thickness + '" min="0" max="' + maxKerf
+    + materials.map(({ thickness, limit }) => '<div class="kerf-control"><label for="kerf-' + thickness + '">Фанера ' + thickness
+      + ' мм</label><div class="kerf-value"><input type="text" inputmode="decimal" name="width-' + thickness
+      + '" aria-label="Ввести ширину реза для фанеры ' + thickness + ' мм" autocomplete="off" spellcheck="false">'
+      + '<span aria-hidden="true">мм</span></div><input type="range" id="kerf-'
+      + thickness + '" name="' + thickness + '" min="0" max="' + limit
       + '" step="0.01" value="0" aria-label="Ширина реза для фанеры ' + thickness + ' мм"></div>').join('')
     + '<button type="submit">Скачать ZIP</button><p class="kerf-status" role="status" aria-atomic="true"></p></form>';
 
   const form = root.querySelector('form');
   const status = form.querySelector('[role="status"]');
   const download = form.querySelector('button');
-  const controls = materials.map(thickness => {
-    const input = form.elements.namedItem(thickness);
-    const value = form.querySelector('output[for="' + input.id + '"]');
-    const update = () => {
-      value.textContent = formatWidth.format(input.valueAsNumber) + ' мм';
-      input.setAttribute('aria-valuetext', value.textContent);
+  const controls = materials.map(({ thickness, limit }) => {
+    const slider = form.elements.namedItem(thickness);
+    const field = form.elements.namedItem('width-' + thickness);
+    const sync = () => {
+      field.value = formatWidth.format(slider.valueAsNumber);
+      slider.setAttribute('aria-valuetext', field.value + ' мм');
     };
-    input.addEventListener('input', update);
-    update();
-    return input;
+    const readField = () => {
+      const value = field.value.trim();
+      if (!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(value)) return;
+      const width = Number(value.replace(',', '.'));
+      if (!Number.isFinite(width)) return;
+      slider.valueAsNumber = Math.round(Math.min(limit, Math.max(0, width)) * 100) / 100;
+      slider.setAttribute('aria-valuetext', formatWidth.format(slider.valueAsNumber) + ' мм');
+    };
+    const commit = () => {
+      readField();
+      sync();
+      return [thickness, slider.valueAsNumber];
+    };
+    slider.addEventListener('input', sync);
+    field.addEventListener('input', readField);
+    field.addEventListener('blur', commit);
+    sync();
+    return commit;
   });
 
   form.addEventListener('submit', async event => {
@@ -71,7 +92,7 @@ export function bindPlywoodDownload(root) {
     delete status.dataset.state;
     status.textContent = 'Собираем архив…';
     try {
-      const widths = Object.fromEntries(controls.map(input => [input.name, input.valueAsNumber]));
+      const widths = Object.fromEntries(controls.map(commit => commit()));
       const { zip, shifted, relocated } = await createPlywoodZip(widths);
       if (!root.isConnected) return;
       const href = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));

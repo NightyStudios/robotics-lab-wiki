@@ -119,8 +119,10 @@ function createPost(gl) {
 
 const wrapAngle = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 const degrees = 180 / Math.PI;
-const minBendCosine = Math.cos(161 / degrees);
-const maxBendCosine = Math.cos(16 / degrees);
+const minimumBend = 16 / degrees;
+const maximumBend = 161 / degrees;
+const minBendCosine = Math.cos(maximumBend);
+const maxBendCosine = Math.cos(minimumBend);
 
 export async function createArmScene(canvas) {
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: true });
@@ -170,6 +172,9 @@ export async function createArmScene(canvas) {
   const lowerZ = wristJoint[14] - elbowJoint[14];
   const upperLength = Math.hypot(upperX, upperZ);
   const lowerLength = Math.hypot(lowerX, lowerZ);
+  const linkSpan = upperLength + lowerLength;
+  const softReachStart = linkSpan * .8;
+  const softReachDistance = linkSpan * .08;
   const upperAngle = Math.atan2(upperZ, upperX);
   const elbowAngle = wrapAngle(Math.atan2(lowerZ, lowerX) - upperAngle);
   const wristOffsetX = tool[12] - wristJoint[12] + gripOffset[0];
@@ -191,17 +196,28 @@ export async function createArmScene(canvas) {
     // Unproject the cursor onto the plane turned by the base joint.
     const along = (screenX - pivotRight - lateralOffset * (right[1] * cos - right[0] * sin))
       / (right[0] * cos + right[1] * sin);
-    const worldX = pivotX + along * cos - lateralOffset * sin;
-    const worldY = pivotY + along * sin + lateralOffset * cos;
+    const forward = pivotX + along - shoulderX - wristOffsetX;
+    // Ease off the forward reach so the elbow can still bend near the outer edge.
+    const excess = Math.max(0, forward - softReachStart);
+    const x = Math.min(forward, softReachStart) - softReachDistance * Math.expm1(-excess / softReachDistance);
+    const easedAlong = along + x - forward;
+    const worldX = pivotX + easedAlong * cos - lateralOffset * sin;
+    const worldY = pivotY + easedAlong * sin + lateralOffset * cos;
     const worldZ = (screenY - up[0] * worldX - up[1] * worldY) / up[2];
-    const x = pivotX + along - shoulderX - wristOffsetX;
     const z = worldZ - shoulderZ - wristOffsetZ;
     // Solve the shoulder–elbow triangle. Wrist pitch keeps the tool offset fixed.
     const cosine = (x * x + z * z - upperLength ** 2 - lowerLength ** 2) / (2 * upperLength * lowerLength);
-    const bend = elbowBend * Math.acos(Math.max(minBendCosine, Math.min(maxBendCosine, cosine)));
+    let bend = elbowBend * Math.acos(Math.max(minBendCosine, Math.min(maxBendCosine, cosine)));
     const shoulder = Math.atan2(z, x) - Math.atan2(lowerLength * Math.sin(bend), upperLength + lowerLength * Math.cos(bend));
+    // Stop the upper link at horizontal before the arm folds below its base.
+    const shoulderLimit = Math.max(0, wrapAngle(shoulder));
+    if (shoulderLimit === 0) {
+      // With the shoulder stopped, aim the forearm from the actual elbow position.
+      const remainingAngle = elbowBend * Math.atan2(z, x - upperLength);
+      bend = elbowBend * Math.max(minimumBend, Math.min(maximumBend, remainingAngle));
+    }
     setJoints(azimuth / panDirection,
-      wrapAngle(shoulder - upperAngle) * degrees / pitchDirection,
+      wrapAngle(shoulderLimit - upperAngle) * degrees / pitchDirection,
       wrapAngle(bend - elbowAngle) * degrees / pitchDirection);
   }
 
@@ -212,20 +228,20 @@ export async function createArmScene(canvas) {
     };
   }
 
-  function draw(offsetX, offsetY, width, height, azimuth = 0) {
+  function draw(offsetX, offsetY, width, height, azimuth, viewport) {
     const pixelsPerMeter = width * scale;
-    const originX = width * origin[0];
-    const originY = height * origin[1];
+    const originX = width * origin[0] - viewport.left;
+    const originY = height * origin[1] - viewport.top;
     const ratio = Math.min(devicePixelRatio || 1, 2);
-    const pixelsWide = Math.round(width * ratio);
-    const pixelsHigh = Math.round(height * ratio);
+    const pixelsWide = Math.round(viewport.width * ratio);
+    const pixelsHigh = Math.round(viewport.height * ratio);
     if (canvas.width !== pixelsWide || canvas.height !== pixelsHigh) {
       canvas.width = pixelsWide;
       canvas.height = pixelsHigh;
       gl.viewport(0, 0, pixelsWide, pixelsHigh);
     }
-    gl.uniform4f(screen, 2 * pixelsPerMeter / width, 2 * pixelsPerMeter / height,
-      2 * originX / width - 1, 1 - 2 * originY / height);
+    gl.uniform4f(screen, 2 * pixelsPerMeter / viewport.width, 2 * pixelsPerMeter / viewport.height,
+      2 * originX / viewport.width - 1, 1 - 2 * originY / viewport.height);
     aimAt(offsetX, offsetY, pixelsPerMeter, azimuth);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, vertices);

@@ -36,7 +36,7 @@ let activeSection = '';
 let tocObserver;
 let stopRobotTracking;
 let stopReadingProgress;
-let stopNextArm;
+let stopArticleArms = [];
 
 function locationRoute() {
   const [fragment, params] = location.hash.replace(/^#\/?/, '').split('?', 2);
@@ -248,8 +248,22 @@ function collapsedToc(article) {
   </details>`;
 }
 
+function articleArm(article, previous = false) {
+  if (!article) return '';
+  return `<div class="next-arm-zone"><div class="next-arm-rig"${previous ? ' data-mirrored' : ''}>
+    <img class="next-arm-poster" src="./assets/so101-next.webp" width="768" height="448" alt="" loading="lazy" decoding="async">
+    <canvas class="next-arm-canvas" aria-hidden="true"></canvas>
+    <a class="next-sign" href="${path(article.id)}" rel="${previous ? 'prev' : 'next'}">
+      <span class="next-label">${previous ? 'Предыдущая статья' : 'Следующая статья'}</span>
+      <strong>${h(article.name)}</strong>
+      <span class="next-arrow" aria-hidden="true">${previous ? '←' : '→'}</span>
+    </a>
+  </div></div>`;
+}
+
 function articleReader(article) {
-  const next = articles[articles.indexOf(article) + 1];
+  const index = articles.indexOf(article);
+  const neighbors = articleArm(articles[index - 1], true) + articleArm(articles[index + 1]);
   return `<article class="reader" data-od-id="article">
     <header class="article-head">
       <h1>${article.titleHtml}</h1>
@@ -257,17 +271,7 @@ function articleReader(article) {
     </header>
     <div class="prose">${article.html}</div>
     ${article.filename === polygonGuide ? '<div data-plywood-download></div>' : ''}
-    ${next ? `<nav class="article-next" aria-label="Дальше по вики">
-      <div class="next-arm-rig">
-        <img class="next-arm-poster" src="./assets/so101-next.webp" width="768" height="448" alt="" loading="lazy" decoding="async">
-        <canvas class="next-arm-canvas" aria-hidden="true"></canvas>
-        <a class="next-sign" href="${path(next.id)}">
-          <span class="next-label">Следующая статья</span>
-          <strong>${h(next.name)}</strong>
-          <span class="next-arrow" aria-hidden="true">→</span>
-        </a>
-      </div>
-    </nav>` : ''}
+    ${neighbors ? `<nav class="article-next" aria-label="Навигация по статьям">${neighbors}</nav>` : ''}
   </article>`;
 }
 
@@ -383,7 +387,7 @@ function render({ focus = false } = {}) {
   const missing = route.id && !article ? missingArticle() : '';
   stopRobotTracking?.();
   stopReadingProgress?.();
-  stopNextArm?.();
+  for (const stop of stopArticleArms) stop();
   stopReadingProgress = undefined;
   get('page').innerHTML = wiki(article, missing);
   const plywoodDownload = get('page').querySelector('[data-plywood-download]');
@@ -398,8 +402,7 @@ function render({ focus = false } = {}) {
   if (search) bindCatalogSearch(search, articles, path);
   const robot = get('page').querySelector('[data-robot]');
   stopRobotTracking = robot ? trackRobot(robot) : undefined;
-  const nextFooter = get('page').querySelector('.article-next');
-  stopNextArm = nextFooter ? trackNextArm(nextFooter) : undefined;
+  stopArticleArms = Array.from(get('page').querySelectorAll('.article-next .next-arm-rig'), trackNextArm);
   document.title = article?.title ?? (missing ? 'Статья не найдена' : 'Статьи');
   if (article) normalizeLinks(article);
   const match = article && route.query && highlightArticle(get('main'), route.query, route.section);
@@ -435,6 +438,29 @@ async function loadGuides() {
   render();
 }
 
+const photoViewer = get('photo-viewer');
+const enlargedPhoto = photoViewer.querySelector('img');
+let photoLink;
+
+function openPhoto(link) {
+  const photo = link.querySelector('img.article-photo');
+  if (!photo || !link.closest('.prose') || !/\.(avif|gif|jpe?g|png|webp)$/i.test(link.pathname)) return false;
+  photoLink = link;
+  enlargedPhoto.alt = photo.alt;
+  enlargedPhoto.src = link.href;
+  photoViewer.showModal();
+  return true;
+}
+
+photoViewer.addEventListener('click', event => {
+  if (event.target === photoViewer) photoViewer.close();
+});
+photoViewer.addEventListener('close', () => {
+  enlargedPhoto.removeAttribute('src');
+  photoLink?.focus({ preventScroll: true });
+  photoLink = undefined;
+});
+
 document.addEventListener('click', event => {
   const retry = event.target.closest('[data-retry]');
   if (retry) {
@@ -443,6 +469,11 @@ document.addEventListener('click', event => {
     void loadGuides();
   }
   const link = event.target.closest('a[href]');
+  if (link && event.button === 0 && !event.defaultPrevented
+    && !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) && openPhoto(link)) {
+    event.preventDefault();
+    return;
+  }
   const reader = route.query && event.target.closest('.reader');
   if (reader && window.getSelection()?.isCollapsed !== false) {
     for (const mark of reader.querySelectorAll('mark.search-match')) mark.replaceWith(...mark.childNodes);
@@ -472,6 +503,7 @@ get('page').addEventListener('keydown', event => {
 });
 
 window.addEventListener('hashchange', () => {
+  if (photoViewer.open) photoViewer.close();
   const next = locationRoute();
   if (next.id && next.id === route.id && next.query === route.query && next.section !== route.section) {
     route = next;

@@ -1,36 +1,34 @@
-const reach = { left: .20, right: .298, y: .105 };
-const horizontalRange = offset => offset < 0 ? reach.left : reach.right;
+const panSpan = { left: .225, right: .32 };
 const maxPan = 40;
-const panCurve = (maxPan / reach.right - maxPan / reach.left) / (reach.left + reach.right);
-const panSlope = maxPan / reach.left + reach.left * panCurve;
+const panCurve = (maxPan / panSpan.right - maxPan / panSpan.left) / (panSpan.left + panSpan.right);
+const panSlope = maxPan / panSpan.left + panSpan.left * panCurve;
+const lowerGripTravel = .34;
+// Outer edge of the arm base in the unmirrored 768-pixel poster.
+const outerBaseEdge = 183 / 768;
 
 function signPose(x, y) {
-  const azimuth = x * (panSlope + panCurve * x);
-  const reachY = y / reach.y;
+  const panX = Math.max(-panSpan.left, Math.min(panSpan.right, x));
+  const azimuth = panX * (panSlope + panCurve * panX);
+  const tiltY = Math.max(-1, Math.min(1, y / .135));
   return {
     azimuth,
-    roll: -4 + azimuth / 8 - reachY * 2,
+    roll: -4 + azimuth / 8 - tiltY * 2,
     yaw: -16 + azimuth * .48,
-    pitch: 9 - reachY * 13,
+    pitch: 9 - tiltY * 13,
   };
 }
 
-function reachableOffset(x, y) {
-  const fitX = Math.abs(x / horizontalRange(x));
-  const fitY = Math.abs(y / reach.y);
-  // A flatter forward boundary retains reach when the sign also moves up or down.
-  const limit = Math.max(1, x > 0 ? Math.cbrt(fitX ** 3 + fitY ** 3) : Math.hypot(fitX, fitY));
-  return { x: x / limit, y: y / limit };
-}
-
 function aimSign(centerX, centerY, halfHeight, perspective) {
-  let grip = reachableOffset(centerX, centerY + halfHeight);
+  let grip = { x: centerX, y: Math.min(lowerGripTravel, centerY + halfHeight) };
   // Project the sign’s center about its mount using the CSS rotation order.
   for (let pass = 0; pass < 3; pass++) {
     const { roll, yaw, pitch } = signPose(grip.x, grip.y);
     const rotation = new DOMMatrix().rotateSelf(0, yaw, 0).rotateSelf(pitch, 0, 0).rotateSelf(0, 0, roll);
     const projectedDistance = halfHeight / (1 + rotation.m23 * halfHeight / perspective);
-    grip = reachableOffset(centerX + rotation.m21 * projectedDistance, centerY + rotation.m22 * projectedDistance);
+    grip = {
+      x: centerX + rotation.m21 * projectedDistance,
+      y: Math.min(lowerGripTravel, centerY + rotation.m22 * projectedDistance),
+    };
   }
   return grip;
 }
@@ -49,8 +47,11 @@ function advance(axis, elapsed) {
   return false;
 }
 
-export function trackNextArm(footer) {
-  const rig = footer.querySelector('.next-arm-rig');
+export function trackNextArm(rig) {
+  const zone = rig.parentElement;
+  const nav = zone.parentElement;
+  const paired = nav.childElementCount > 1;
+  const direction = rig.hasAttribute('data-mirrored') ? -1 : 1;
   const canvas = rig.querySelector('canvas');
   const sign = rig.querySelector('a');
   const media = matchMedia('(min-width: 48rem) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
@@ -67,6 +68,7 @@ export function trackNextArm(footer) {
   let lastTime = 0;
   let width = 0;
   let height = 0;
+  let viewport;
 
   function animate(time) {
     frame = 0;
@@ -76,8 +78,13 @@ export function trackNextArm(footer) {
       width = bounds.width;
       height = bounds.height;
       if (!width || !height) return;
+      viewport = {
+        left: canvas.offsetLeft, top: canvas.offsetTop,
+        width: canvas.clientWidth, height: canvas.clientHeight,
+      };
       const rest = scene.restMount(width, height);
-      const centerX = (pointer.clientX - bounds.left - rest.x) / width;
+      const localX = pointer.clientX - bounds.left;
+      const centerX = ((direction < 0 ? width - localX : localX) - rest.x) / width;
       const centerY = (pointer.clientY - bounds.top - rest.y) / width;
       const halfHeight = sign.offsetHeight / (2 * width);
       const perspective = 32 * parseFloat(getComputedStyle(document.documentElement).fontSize) / width;
@@ -92,13 +99,17 @@ export function trackNextArm(footer) {
     const movingY = advance(y, elapsed);
     const moving = movingX || movingY;
     lastTime = moving ? time : 0;
+    if (!moving && !pointer) {
+      reset();
+      return;
+    }
 
     const { azimuth, roll, yaw, pitch } = signPose(x.position, y.position);
-    const mount = scene.draw(x.position * width, y.position * width, width, height, azimuth);
-    rig.style.setProperty('--sign-x', `${mount.x}px`);
+    const mount = scene.draw(x.position * width, y.position * width, width, height, azimuth, viewport);
+    rig.style.setProperty('--sign-x', `${direction < 0 ? width - mount.x : mount.x}px`);
     rig.style.setProperty('--sign-y', `${mount.y}px`);
-    rig.style.setProperty('--sign-roll', `${roll}deg`);
-    rig.style.setProperty('--sign-yaw', `${yaw}deg`);
+    rig.style.setProperty('--sign-roll', `${roll * direction}deg`);
+    rig.style.setProperty('--sign-yaw', `${yaw * direction}deg`);
     rig.style.setProperty('--sign-pitch', `${pitch}deg`);
     rig.toggleAttribute('data-live', true);
     if (moving) schedule();
@@ -149,23 +160,38 @@ export function trackNextArm(footer) {
 
   function retarget() {
     if (!pointer) return;
+    const { left, right, top, bottom } = zone.getBoundingClientRect();
+    let start = left;
+    let end = right;
+    if (paired) {
+      const bounds = rig.getBoundingClientRect();
+      const baseOffset = bounds.width * outerBaseEdge;
+      if (direction < 0) end = bounds.right - baseOffset;
+      else start = bounds.left + baseOffset;
+    }
+    if (pointer.clientX < start || pointer.clientX >= end || pointer.clientY < top || pointer.clientY >= bottom) {
+      release();
+      return;
+    }
     needsTarget = true;
     schedule();
+  }
+
+  function release() {
+    pointer = undefined;
+    needsTarget = false;
+    x.target = y.target = 0;
+    if (width) schedule();
   }
 
   const observer = new IntersectionObserver(([entry]) => {
     nearby = entry.isIntersecting;
     if (nearby) void load();
   }, { rootMargin: '320px' });
-  observer.observe(footer);
-  footer.addEventListener('pointerenter', follow, { passive: true, signal });
-  footer.addEventListener('pointermove', follow, { passive: true, signal });
-  footer.addEventListener('pointerleave', () => {
-    pointer = undefined;
-    needsTarget = false;
-    x.target = y.target = 0;
-    if (width) schedule();
-  }, { passive: true, signal });
+  observer.observe(zone);
+  nav.addEventListener('pointerenter', follow, { passive: true, signal });
+  nav.addEventListener('pointermove', follow, { passive: true, signal });
+  nav.addEventListener('pointerleave', release, { passive: true, signal });
   sign.addEventListener('focus', () => {
     if (sign.matches(':focus-visible')) reset();
   }, { signal });
