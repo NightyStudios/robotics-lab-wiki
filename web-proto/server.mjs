@@ -9,7 +9,7 @@ const guidesDirectory = join(directory, '../guides');
 const dependencies = join(directory, 'node_modules');
 const modules = ['app.js', 'markdown.js', 'guide-images.js', 'catalog-search.js', 'next-arm.js', 'arm-scene.js'];
 const files = new Map(
-  ['index.html', ...modules, 'styles.css', 'assets/so101-next.webp',
+  ['index.html', ...modules, 'styles.css', 'assets/favicon.svg', 'assets/so101-next.webp',
     'assets/so101-model.bin', 'assets/SO-101-LICENSE.txt']
     .map(name => [name, join(directory, name)]),
 );
@@ -87,7 +87,7 @@ async function build() {
 
   const revision = createHash('sha256').update(manifest);
   for (const [name, source] of files) {
-    if (/\.(?:js|css|html)$/.test(name)) {
+    if (/\.(?:js|css|html|svg)$/.test(name)) {
       revision.update(createHash('sha256').update(await readFile(source)).digest());
     }
   }
@@ -98,7 +98,7 @@ async function build() {
   const indexPath = join(output, 'index.html');
   const index = await readFile(indexPath, 'utf8');
   const version = '?v=' + revision.digest('hex').slice(0, 16);
-  await writeFile(indexPath, index.replace(/((?:src|href)="\.\/[\w/-]+\.(?:js|css))(?=")/g, '$1' + version));
+  await writeFile(indexPath, index.replace(/((?:src|href)="\.\/[\w/-]+\.(?:js|css|svg))(?=")/g, '$1' + version));
   await Promise.all(modules.map(async name => {
     const path = join(output, name);
     const source = await readFile(path, 'utf8');
@@ -112,6 +112,7 @@ const contentTypes = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
   '.bin': 'application/octet-stream',
   '.txt': 'text/plain; charset=utf-8',
