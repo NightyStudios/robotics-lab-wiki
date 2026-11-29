@@ -3,6 +3,7 @@ import { trackNextArm } from './next-arm.js';
 import { bindCatalogSearch, catalogSearch, highlightArticle } from './catalog-search.js';
 
 const guideVersion = new URL(import.meta.url).search;
+const polygonGuide = '7so101-polygon.md';
 
 const guides = [
   { id: 'linux-101', name: 'Linux', filename: 'linux-101.md' },
@@ -255,6 +256,7 @@ function articleReader(article) {
       ${collapsedToc(article)}
     </header>
     <div class="prose">${article.html}</div>
+    ${article.filename === polygonGuide ? '<div data-plywood-download></div>' : ''}
     ${next ? `<nav class="article-next" aria-label="Дальше по вики">
       <div class="next-arm-rig">
         <img class="next-arm-poster" src="./assets/so101-next.webp" width="768" height="448" alt="" loading="lazy" decoding="async">
@@ -384,6 +386,14 @@ function render({ focus = false } = {}) {
   stopNextArm?.();
   stopReadingProgress = undefined;
   get('page').innerHTML = wiki(article, missing);
+  const plywoodDownload = get('page').querySelector('[data-plywood-download]');
+  if (plywoodDownload) {
+    import('./kerf-download.js').then(({ bindPlywoodDownload }) => {
+      if (plywoodDownload.isConnected) bindPlywoodDownload(plywoodDownload);
+    }).catch(() => {
+      if (plywoodDownload.isConnected) plywoodDownload.textContent = 'Генератор DXF не загрузился. Обновите страницу.';
+    });
+  }
   const search = get('page').querySelector('[data-catalog-search]');
   if (search) bindCatalogSearch(search, articles, path);
   const robot = get('page').querySelector('[data-robot]');

@@ -7,13 +7,18 @@ import { guideDataDirectory, guideImageType, isGuideImageSegment, nestedGuideIma
 const directory = import.meta.dirname;
 const guidesDirectory = join(directory, '../guides');
 const dependencies = join(directory, 'node_modules');
-const modules = ['app.js', 'markdown.js', 'guide-images.js', 'catalog-search.js', 'next-arm.js', 'arm-scene.js'];
+const modules = ['app.js', 'markdown.js', 'guide-images.js', 'catalog-search.js', 'next-arm.js', 'arm-scene.js',
+  'kerf-download.js', 'kerf-geometry.js'];
 const files = new Map(
   ['index.html', ...modules, 'styles.css', 'assets/favicon.svg', 'assets/so101-next.webp',
     'assets/so101-model.bin', 'assets/SO-101-LICENSE.txt']
     .map(name => [name, join(directory, name)]),
 );
 files.set('lib/markdown.js', join(dependencies, 'markdown-it/dist/markdown-it.min.js'));
+files.set('lib/clipper.js', join(dependencies, 'clipper-lib/clipper.js'));
+files.set('lib/clipper-LICENSE.txt', join(directory, 'assets/clipper-LICENSE.txt'));
+files.set('lib/fflate.js', join(dependencies, 'fflate/esm/browser.js'));
+files.set('lib/fflate-LICENSE.txt', join(dependencies, 'fflate/LICENSE'));
 const katexDist = join(dependencies, 'katex/dist');
 files.set('lib/katex.js', join(katexDist, 'katex.min.js'));
 files.set('lib/katex.css', join(katexDist, 'katex.min.css'));
@@ -38,6 +43,13 @@ function isGuide(name) {
 
 function guideFileType(name) {
   if (isGuide(name)) return 'text/plain; charset=utf-8';
+  const [folder, article, asset, extra] = name.split('/');
+  if (folder === guideDataDirectory && extra === undefined
+    && isGuideImageSegment(article) && isGuideImageSegment(asset)) {
+    const extension = extname(asset).toLowerCase();
+    if (extension === '.dxf') return 'application/dxf';
+    if (extension === '.json') return 'application/json; charset=utf-8';
+  }
   return guideImageType(name) ?? nestedGuideImageType(name);
 }
 
@@ -49,15 +61,15 @@ async function guideFileNames(root = guidesDirectory) {
   if (entries.some(entry => entry.name === guideDataDirectory && entry.isDirectory())) {
     const dataRoot = join(root, guideDataDirectory);
     const articleDirectories = await readdir(dataRoot, { withFileTypes: true });
-    const images = await Promise.all(articleDirectories
+    const assets = await Promise.all(articleDirectories
       .filter(entry => entry.isDirectory() && isGuideImageSegment(entry.name))
       .map(async article => {
         const files = await readdir(join(dataRoot, article.name), { withFileTypes: true });
         return files.filter(file => file.isFile())
           .map(file => guideDataDirectory + '/' + article.name + '/' + file.name)
-          .filter(nestedGuideImageType);
+          .filter(guideFileType);
       }));
-    names.push(...images.flat());
+    names.push(...assets.flat());
   }
 
   return names.sort((left, right) => left.localeCompare(right, 'ru', { numeric: true }));
@@ -91,9 +103,8 @@ async function build() {
       revision.update(createHash('sha256').update(await readFile(source)).digest());
     }
   }
-  for (const filename of articles) {
-    const markdown = await readFile(join(outputGuides, filename));
-    revision.update(createHash('sha256').update(markdown).digest());
+  for (const filename of names.filter(name => isGuide(name) || /\.(?:dxf|json)$/i.test(name))) {
+    revision.update(createHash('sha256').update(await readFile(join(outputGuides, filename))).digest());
   }
   const indexPath = join(output, 'index.html');
   const index = await readFile(indexPath, 'utf8');
@@ -102,9 +113,9 @@ async function build() {
   await Promise.all(modules.map(async name => {
     const path = join(output, name);
     const source = await readFile(path, 'utf8');
-    await writeFile(path, source.replace(/((?:from |import\()'\.\/[\w-]+\.js)(?=')/g, '$1' + version));
+    await writeFile(path, source.replace(/((?:from |import(?:\(| ))'\.\/[\w/-]+\.js)(?=')/g, '$1' + version));
   }));
-  console.log(`Готово: dist/ (Markdown — ${articles.length}, изображения — ${names.length - articles.length})`);
+  console.log(`Готово: dist/ (Markdown — ${articles.length}, файлы статей — ${names.length - articles.length})`);
 }
 
 const contentTypes = {

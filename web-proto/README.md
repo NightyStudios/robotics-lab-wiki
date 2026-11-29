@@ -94,6 +94,15 @@ server {
         try_files $uri =404;
     }
 
+    location ~* ^/guides/data/[^./][^/]*/[^./][^/]*\.(dxf|json)$ {
+        types {
+            application/dxf dxf;
+            application/json json;
+        }
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+
     location /guides/ {
         return 404;
     }
