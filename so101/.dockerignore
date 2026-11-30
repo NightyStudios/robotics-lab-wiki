@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!docker/
+!docker/entrypoint.sh
+!docker/bashrc.sh
+!docker/so101_tools.py
+!docker/so101_motors.py
+!docker/so101_teleop.py
+!docker/so101_dataset.py
+!macos/
+!macos/bridge.py

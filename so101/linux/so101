@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""Launch SO-101 on a local Linux Docker Engine."""
+import argparse
+from contextlib import contextmanager, suppress
+import csv
+import fcntl
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+SOURCE = Path(__file__).resolve()
+ROOT = SOURCE.parent.parent
+sys.path.insert(0, str(ROOT))
+from host_viewer import open_viewer
+STATE = ROOT / '.launcher'
+CONFIG = STATE / 'usb.json'
+WORKSPACE = ROOT / 'workspace'
+DOCKER = ('docker', '--host', 'unix:///var/run/docker.sock')
+CONTAINER = 'so101-workspace'
+IMAGE = 'so101:cpu-v1'
+INTERFACE = '19'
+ARMS = ('leader', 'follower')
+CAMERAS = ('top', 'front')
+ROLES = ARMS + CAMERAS
+LABELS = dict(zip(ROLES, ('ведущую руку', 'ведомую руку', 'верхнюю камеру', 'фронтальную камеру')))
+SYS = Path('/sys')
+DEV = Path('/dev')
+CONFIRM = ('y', 'yes', 'д', 'да')
+
+# Run as the final container user with only the candidate nodes and their groups.
+PROBE = r'''
+import json
+import os
+import re
+import subprocess
+import sys
+
+def query(path, option):
+    try:
+        result = subprocess.run(['v4l2-ctl', '-d', path, option],
+                                text=True, capture_output=True, timeout=3)
+    except subprocess.TimeoutExpired:
+        return ''
+    return result.stdout if result.returncode == 0 else ''
+
+role, paths = sys.argv[1], sys.argv[2:]
+devices = []
+for path in paths:
+    if not os.access(path, os.R_OK | os.W_OK):
+        continue
+    if role in ('leader', 'follower'):
+        devices.append((path, None))
+        continue
+    caps = query(path, '--info').partition('Device Caps')[2]
+    if not re.search(r'(?m)^\s*Video Capture\s*$', caps):
+        continue
+    fourcc = None
+    formats = query(path, '--list-formats-ext')
+    for pixel_format in re.split(r'(?m)^\s*\[\d+\]:\s*', formats):
+        if pixel_format.startswith("'MJPG'"):
+            for mode in re.split(r'(?m)^\s*Size: ', pixel_format):
+                size, _, intervals = mode.partition('\n')
+                if size == 'Discrete 640x480' and '(30.000 fps)' in intervals:
+                    fourcc = 'MJPG'
+                    break
+    devices.append((path, fourcc))
+print(json.dumps(devices))
+'''
+
+HELP = '''SO-101 · команды вне контейнера
+  so101 start [--no-usb] [--no-shell]
+  so101 setup-usb [--arms | --cameras]
+  so101 setup-usb --arm-role leader|follower
+  so101 setup-usb --camera-role top|front
+  so101 status
+  so101 viewer
+  so101 stop
+Без флагов setup-usb настраивает руки, затем камеры top и front.'''
+
+
+def status(message, color=37, stream=sys.stdout):
+    if stream.isatty() and os.environ.get('TERM') != 'dumb' and not os.environ.get('NO_COLOR'):
+        message = f'\033[{color}m{message}\033[0m'
+    print(message, file=stream, flush=True)
+
+
+def docker(*arguments, check=True, capture=True, timeout=25):
+    result = subprocess.run([*DOCKER, *map(str, arguments)], capture_output=capture, text=True, timeout=timeout)
+    if check and result.returncode:
+        detail = (result.stderr or result.stdout or '').strip()
+        raise RuntimeError(f'Docker завершился с кодом {result.returncode}. {detail}'.rstrip())
+    return result
+
+
+def engine_running():
+    if not shutil.which('docker'):
+        return False
+    try:
+        return docker('info', '--format', '{{.ServerVersion}}', check=False, timeout=6).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def check_engine():
+    if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'amd64'):
+        raise RuntimeError('Этот пакет предназначен для Linux x86_64.')
+    if not os.getuid():
+        raise RuntimeError('Лаунчер запущен от root.')
+    if not shutil.which('docker'):
+        raise RuntimeError('Docker Engine не установлен.')
+    security = docker('info', '--format', '{{json .SecurityOptions}}', timeout=8)
+    options = json.loads(security.stdout) or []
+    if any(option in ('name=rootless', 'name=userns') for option in options):
+        raise RuntimeError('Этот пакет требует локальный Docker Engine без rootless и userns-remap.')
+
+
+def image_ready():
+    result = docker('image', 'inspect', '--format',
+                    '{{.Architecture}} {{index .Config.Labels "io.so101.interface"}}', IMAGE, check=False)
+    return not result.returncode and result.stdout.strip() == f'amd64 {INTERFACE}'
+
+
+def ensure_image():
+    if image_ready():
+        return
+    status('Сборка образа SO-101...', 36)
+    docker('build', '--tag', IMAGE, ROOT, capture=False, timeout=None)
+    if not image_ready():
+        raise RuntimeError(f'Несовместимый образ SO-101. Требуется интерфейс {INTERFACE} для amd64.')
+
+
+@contextmanager
+def locked():
+    STATE.mkdir(exist_ok=True)
+    with (STATE / 'lock').open('a') as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('В другом терминале выполняется операция so101.') from error
+        yield
+
+
+def install():
+    home = Path.home()
+    target = home / '.local/bin/so101'
+    if target.exists() and not target.is_symlink():
+        raise RuntimeError(f'Файл уже существует: {target}.')
+    source = SOURCE
+    source.chmod(source.stat().st_mode | stat.S_IXUSR)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.so101-', dir=target.parent) as directory:
+        link = Path(directory) / 'so101'
+        link.symlink_to(source)
+        link.replace(target)
+    line = 'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
+    bash_login = next((home / name for name in ('.bash_profile', '.bash_login', '.profile')
+                       if (home / name).is_file()), home / '.profile')
+    for rc in (bash_login, home / '.bashrc', home / '.zshrc'):
+        previous = rc.read_text(errors='surrogateescape') if rc.is_file() else ''
+        if line not in previous.splitlines():
+            with rc.open('a') as stream:
+                stream.write(f'\n{line}\n')
+    status('so101 установлен. Откройте новый терминал.', 32)
+
+
+def read(path):
+    try:
+        return path.read_text(encoding='utf-8', errors='replace').strip()
+    except OSError:
+        return ''
+
+
+def inventory(kind):
+    devices = {}
+    for entry in (SYS / 'bus/usb/devices').glob('*'):
+        vid, pid = read(entry / 'idVendor'), read(entry / 'idProduct')
+        number = read(entry / 'devnum')
+        if vid and pid and number:
+            devices[entry.resolve()] = {
+                'key': entry.name, 'vid': vid, 'pid': pid, 'serial': read(entry / 'serial'),
+                'name': read(entry / 'product') or f'{vid}:{pid}', 'number': number, 'nodes': [],
+            }
+    category = 'tty' if kind == 'arm' else 'video4linux'
+    for node in (SYS / 'class' / category).glob('*'):
+        if kind == 'arm' and not node.name.startswith(('ttyACM', 'ttyUSB')):
+            continue
+        if kind == 'camera' and not re.fullmatch(r'video\d+', node.name):
+            continue
+        path = DEV / node.name
+        try:
+            info = path.stat()
+            major, minor = read(node / 'dev').split(':')
+            if not stat.S_ISCHR(info.st_mode) or info.st_rdev != os.makedev(int(major), int(minor)):
+                continue
+        except (OSError, ValueError):
+            continue
+        resolved = (node / 'device').resolve()
+        device = next((devices.get(part) for part in (resolved, *resolved.parents) if part in devices), None)
+        if device is not None:
+            index = read(node / 'index')
+            device['nodes'].append((int(index) if index.isdigit() else 0, path, info.st_gid))
+    for device in devices.values():
+        device['nodes'].sort()
+    return {device['key']: device for device in devices.values() if device['nodes']}
+
+
+def matches(saved, device):
+    return (saved['vid'], saved['pid'], saved['serial']) == (device['vid'], device['pid'], device['serial'])
+
+
+def resolve(saved, devices):
+    current = devices.get(saved['key'])
+    if current and matches(saved, current):
+        return current
+    if saved['serial']:
+        alternatives = [device for device in devices.values() if matches(saved, device)]
+        if len(alternatives) == 1:
+            return alternatives[0]
+    return None
+
+
+def description(device):
+    return f"{device['name']} [{device['key']}]"
+
+
+def kind(role):
+    return 'arm' if role in ARMS else 'camera'
+
+
+def choose_role(role, reserved):
+    status(f'Ожидаем {LABELS[role]} {role}. Отключите USB-кабель и подключите обратно после сообщения.')
+    status('Если устройство пока не подключено, подключите его перед отключением.')
+    category = kind(role)
+    previous = inventory(category)
+    disconnected = None
+    while True:
+        time.sleep(0.35)
+        current = inventory(category)
+        removed = previous.keys() - current.keys()
+        added = current.keys() - previous.keys()
+        if disconnected is not None:
+            key = disconnected['key']
+            if added == {key} and not removed and matches(disconnected, current[key]):
+                status(f'Подключено обратно: {description(current[key])}', 33)
+                if not any(resolve(selection, current) is current[key] for selection in reserved):
+                    return current[key]
+                status('Это устройство уже назначено.', 33)
+                disconnected = None
+            elif added or removed:
+                disconnected = None
+                status('Изменилось несколько USB-устройств. Ожидание нового отключения.', 33)
+        elif len(removed) == 1 and not added:
+            disconnected = previous[next(iter(removed))]
+            status(f'Отключено: {description(disconnected)}. Ожидание подключения в тот же разъём.', 33)
+        elif added:
+            for key in sorted(added):
+                status(f'Обнаружено USB: {description(current[key])}', 33)
+        previous = current
+
+
+def atomic_json(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        json.dump(content, stream, ensure_ascii=False, indent=2)
+        stream.write('\n')
+    try:
+        temporary.replace(path)
+    finally:
+        with suppress(FileNotFoundError):
+            temporary.unlink()
+
+
+def read_config():
+    if not CONFIG.exists():
+        return {}
+    data = json.loads(CONFIG.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or any(
+        role not in ROLES or not isinstance(device, dict) or
+        any(not isinstance(device.get(key), str) for key in ('key', 'vid', 'pid', 'serial'))
+        for role, device in data.items()
+    ):
+        raise ValueError('Неверный формат USB-конфигурации.')
+    return data
+
+
+def user_args(groups):
+    arguments = ['--user', f'{os.getuid()}:{os.getgid()}']
+    for group in sorted(set(groups) - {os.getgid()}):
+        arguments.extend(('--group-add', str(group)))
+    return arguments
+
+
+def probe(role, device):
+    nodes = device['nodes']
+    arguments = user_args(gid for _, _, gid in nodes)
+    for _, path, _ in nodes:
+        arguments.extend(('--device', f'{path}:{path}:rw'))
+    result = docker('run', '--rm', '--network', 'none', *arguments, '--entrypoint',
+                    '/opt/venv/bin/python', IMAGE, '-c', PROBE, role,
+                    *(path for _, path, _ in nodes), timeout=35)
+    found = json.loads(result.stdout)
+    if not found:
+        raise RuntimeError('нет доступного последовательного порта' if role in ARMS else 'нет доступного узла видеозахвата')
+    path, fourcc = found[0]
+    if kind(role) == 'arm' and len(found) > 1:
+        raise RuntimeError('плата обнаружена с несколькими последовательными портами')
+    for _, node, group in nodes:
+        if str(node) == path:
+            manifest = {'Role': role, 'Path': f'/dev/so101-{role}', 'Key': device['key'],
+                        'DeviceNumber': device['number']}
+            if fourcc:
+                manifest['Fourcc'] = fourcc
+            return node, group, manifest
+    raise RuntimeError('Узел устройства изменился.')
+
+
+def selected_roles(args):
+    if (args.arms and args.camera_role) or (args.cameras and args.arm_role):
+        raise ValueError('Роль устройства не соответствует выбранной группе.')
+    if args.arm_role or args.camera_role:
+        return tuple(role for role in (args.arm_role, args.camera_role) if role)
+    if args.arms:
+        return ARMS
+    if args.cameras:
+        return CAMERAS
+    return ROLES
+
+
+def setup(args):
+    roles = selected_roles(args)
+    config = read_config()
+    status('Определение USB-устройств. Ctrl+C отменяет настройку без замены конфигурации.', 36)
+    finished = set()
+    for role in roles:
+        print()
+        reserved = [device for other, device in config.items()
+                    if other != role and kind(other) == kind(role)
+                    and (other not in roles or other in finished)]
+        device = choose_role(role, reserved)
+        probe(role, device)
+        config[role] = {key: device[key] for key in ('key', 'vid', 'pid', 'serial')}
+        finished.add(role)
+        status(f'Назначено: {role} — {description(device)}', 32)
+    print()
+    atomic_json(CONFIG, config)
+    status('USB-настройки сохранены.', 32)
+
+
+def current_container():
+    result = docker('container', 'inspect', CONTAINER, check=False)
+    if result.returncode:
+        detail = result.stderr.strip()
+        if 'No such' in detail:
+            return None
+        raise RuntimeError(detail)
+    container = json.loads(result.stdout)[0]
+    labels = container['Config']['Labels'] or {}
+    ours = labels.get('io.so101.launcher') == 'linux' and labels.get('io.so101.root') == str(ROOT)
+    if not ours:
+        raise RuntimeError(f'Имя {CONTAINER} занято другим контейнером.')
+    return container['Id'], container['State']['Running']
+
+
+def stop_container(container):
+    if container and container[1]:
+        status('Остановка контейнера...', 36)
+        docker('stop', container[0])
+    status('Контейнер остановлен.', 31)
+
+
+def connected_devices(config, verbose):
+    observed = {category: inventory(category) for category in {kind(role) for role in config}}
+    active = []
+    used = set()
+    for role in ROLES:
+        if role not in config:
+            if verbose:
+                status(f'  {role}: конфигурация не найдена', 33)
+            continue
+        device = resolve(config[role], observed[kind(role)])
+        if not device or (kind(role), device['key']) in used:
+            status(f'  {role}: не удалось подключить', 33)
+            continue
+        try:
+            chosen = probe(role, device)
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            status(f'  {role}: {error}', 33)
+            continue
+        used.add((kind(role), device['key']))
+        active.append(chosen)
+        status(f'  {role}: подключено', 32)
+    return active
+
+
+def start_new(args):
+    config = {} if args.no_usb else read_config()
+    WORKSPACE.mkdir(exist_ok=True)
+    if not args.no_usb:
+        status('Подключение устройств к контейнеру...', 36)
+    active = connected_devices(config, not args.no_usb)
+    atomic_json(WORKSPACE / 'config/devices.json', {'Devices': [entry for _, _, entry in active]})
+
+    mount = io.StringIO()
+    csv.writer(mount).writerow(('type=bind', f'source={WORKSPACE}', 'target=/workspace'))
+    arguments = user_args(group for _, group, _ in active)
+    for path, _, entry in active:
+        arguments.extend(('--device', f'{path}:{entry["Path"]}:rw'))
+    container = None
+    try:
+        container = docker('run', '-d', '--name', CONTAINER,
+                           '--label', 'io.so101.launcher=linux', '--label', f'io.so101.root={ROOT}',
+                           '--hostname', 'so101', '--mount', mount.getvalue().rstrip('\r\n'),
+                           '--publish', '127.0.0.1::9876',
+                           *arguments, IMAGE, timeout=35).stdout.strip()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if docker('exec', container, 'test', '-f', '/tmp/so101-ready', check=False).returncode == 0:
+                break
+            current = current_container()
+            if not current or not current[1]:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError('Истекло время запуска рабочей среды.')
+        if docker('exec', container, 'test', '-f', '/tmp/so101-ready', check=False).returncode:
+            output = docker('logs', '--tail', '12', container, check=False)
+            raise RuntimeError((output.stdout + output.stderr).strip() or 'Контейнер не подготовил рабочую среду.')
+    except BaseException:
+        if container:
+            docker('rm', '-f', container, check=False)
+        raise
+    status(f'Контейнер запущен: {CONTAINER}.', 32)
+    status(f'Рабочая папка на ПК: {WORKSPACE}')
+    return container
+
+
+def start(args):
+    with locked():
+        check_engine()
+        ensure_image()
+        container = current_container()
+        if container and container[1]:
+            status('Контейнер уже работает:', 33)
+            status('1 — Остановить, удалить и создать новый')
+            status('2 — Открыть ещё одну консоль в текущем контейнере')
+            choice = input('Введите 1 или 2: ').strip()
+            if choice == '2':
+                container_id = container[0]
+                args.no_shell = False
+            elif choice == '1':
+                answer = input('Текущие процессы и консоли будут завершены. Файлы /workspace сохранятся. Продолжить? [y/N]: ')
+                if answer.strip().lower() not in CONFIRM:
+                    return 0
+                stop_container(container)
+                docker('rm', container[0])
+                container_id = start_new(args)
+            else:
+                raise ValueError('Неверный вариант.')
+        else:
+            if container:
+                docker('rm', container[0])
+            container_id = start_new(args)
+    if args.no_shell:
+        return 0
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    shell = ('-it', container_id, 'bash', '-i') if interactive else ('-i', container_id, 'bash')
+    return docker('exec', *shell, capture=False, check=False, timeout=None).returncode
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError('Неверная команда или параметры.')
+
+
+def main():
+    arguments = sys.argv[1:]
+    if not arguments or arguments[0] == 'help' or {'-h', '--help'} & set(arguments):
+        print(HELP)
+        return 0
+
+    parser = Parser(add_help=False, allow_abbrev=False)
+    routes = parser.add_subparsers(dest='command')
+    start_parser = routes.add_parser('start', add_help=False, allow_abbrev=False)
+    start_parser.add_argument('--no-usb', action='store_true')
+    start_parser.add_argument('--no-shell', action='store_true')
+    setup_parser = routes.add_parser('setup-usb', add_help=False, allow_abbrev=False)
+    group = setup_parser.add_mutually_exclusive_group()
+    group.add_argument('--arms', action='store_true')
+    group.add_argument('--cameras', action='store_true')
+    setup_parser.add_argument('--arm-role', choices=ARMS)
+    setup_parser.add_argument('--camera-role', choices=CAMERAS)
+    for command in ('status', 'stop', 'viewer', '_install'):
+        routes.add_parser(command, add_help=False)
+    args = parser.parse_args(arguments)
+    if args.command == 'start':
+        return start(args)
+    if args.command == 'viewer':
+        container = current_container() if engine_running() else None
+        if not container or not container[1]:
+            raise RuntimeError('Контейнер не запущен.')
+        open_viewer(docker, container[0], STATE)
+        return 0
+    if args.command == 'status':
+        container = current_container() if engine_running() else None
+        running = bool(container and container[1])
+        status('Контейнер запущен.' if running else 'Контейнер остановлен.', 32 if running else 31)
+        return 0
+    with locked():
+        if args.command == 'stop':
+            stop_container(current_container() if engine_running() else None)
+        elif args.command == 'setup-usb':
+            selected_roles(args)
+            check_engine()
+            ensure_image()
+            container = current_container()
+            if container and container[1]:
+                answer = input('Настройка USB остановит текущие процессы. Продолжить? [y/N]: ')
+                if answer.strip().lower() not in CONFIRM:
+                    return 0
+                stop_container(container)
+            setup(args)
+        else:
+            install()
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except (KeyboardInterrupt, EOFError):
+        status('\nОперация отменена.', 33, sys.stderr)
+        raise SystemExit(130)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        status(f'Ошибка: {error}', 33, sys.stderr)
+        raise SystemExit(1)

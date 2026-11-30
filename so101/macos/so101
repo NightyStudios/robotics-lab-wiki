@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+source_path="${BASH_SOURCE[0]}"
+while [[ -L "$source_path" ]]; do
+    base="$(cd "$(dirname "$source_path")" && pwd -P)"
+    target="$(readlink "$source_path")"
+    case "$target" in
+        /*) source_path="$target" ;;
+        *) source_path="$base/$target" ;;
+    esac
+done
+base="$(cd "$(dirname "$source_path")" && pwd -P)"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+if [[ -x /Applications/Docker.app/Contents/Resources/bin/docker ]]; then
+    export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+fi
+if ! command -v uv >/dev/null; then
+    printf 'Ошибка: не найден uv.\n' >&2
+    exit 1
+fi
+exec uv run --quiet --script "$base/launcher.py" "$@"
