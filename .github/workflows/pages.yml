@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'guides/**'
+      - 'so101/**'
       - 'web-proto/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
@@ -37,6 +38,11 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      - name: Package SO-101
+        run: |
+          mkdir -p web-proto/dist/downloads
+          git archive --format=zip --output=web-proto/dist/downloads/so101.zip HEAD so101/
 
       - uses: actions/upload-pages-artifact@v4
         with:
