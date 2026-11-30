@@ -14,6 +14,45 @@ function ConvertTo-NativeArgument([string]$Value) {
     return '"' + $escaped + '"'
 }
 
+function Test-UsbipdAvailable {
+    if (Get-Command usbipd.exe -CommandType Application -ErrorAction SilentlyContinue) { return $true }
+    # Windows Installer updates the machine PATH. This PowerShell keeps its original PATH.
+    $machinePath=[Environment]::GetEnvironmentVariable('Path','Machine')
+    foreach ($entry in ($machinePath -split ';')) {
+        $directory=[Environment]::ExpandEnvironmentVariables($entry.Trim().Trim('"'))
+        if ($directory -and [IO.Path]::IsPathRooted($directory) -and
+            (Test-Path -LiteralPath (Join-Path $directory 'usbipd.exe') -PathType Leaf)) {
+            $env:Path="$directory;$env:Path"
+            return $true
+        }
+    }
+    return $false
+}
+
+function Ensure-Usbipd {
+    if (Test-UsbipdAvailable) { return }
+    $version='5.3.0'
+    $sha256='1C984914AEC944DE19B64EFF232421439629699F8138E3DDC29301175BC6D938'
+    $installer=Join-Path ([IO.Path]::GetTempPath()) ("so101-usbipd-"+[Guid]::NewGuid().ToString('N')+'.msi')
+    try {
+        Write-Host 'Загрузка usbipd-win...' -ForegroundColor Cyan
+        $url="https://github.com/dorssel/usbipd-win/releases/download/v$version/usbipd-win_${version}_x64.msi"
+        Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $installer -TimeoutSec 120
+        if ((Get-So101FileHash $installer) -ne $sha256) { throw 'Контрольная сумма установщика usbipd-win не совпадает.' }
+        Write-Host 'Установка usbipd-win. Windows может запросить права администратора.' -ForegroundColor Cyan
+        $msiexec=Join-Path $env:SystemRoot 'System32\msiexec.exe'
+        $arguments=@('/i',$installer,'/passive','/norestart')
+        $quoted=(($arguments | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
+        $process=Start-Process -FilePath $msiexec -ArgumentList $quoted -Verb RunAs -Wait -PassThru
+        if ($process.ExitCode -eq 3010) { throw 'Для завершения установки usbipd-win требуется перезагрузка Windows.' }
+        if ($process.ExitCode -ne 0) { throw "Установка usbipd-win завершилась с кодом $($process.ExitCode)." }
+        if (-not (Test-UsbipdAvailable)) { throw 'Команда usbipd не найдена после установки.' }
+        Write-Host 'usbipd-win установлен.' -ForegroundColor Green
+    } finally {
+        if (Test-Path -LiteralPath $installer) { Remove-Item -LiteralPath $installer -Force }
+    }
+}
+
 function Invoke-Native {
     param([string]$Program, [string[]]$Arguments, [string]$InputText = '',
           [int]$TimeoutSeconds = 30, [switch]$AllowFailure)
@@ -257,7 +296,6 @@ function Update-UsbSelection($Tracker, [object[]]$Snapshot) {
 }
 
 function Select-UsbDevices([string]$Group='all', [string]$LogPath='', [string]$CameraRole='', [string]$ArmRole='') {
-    if (-not (Get-Command usbipd -ErrorAction SilentlyContinue)) { throw 'Команда usbipd не найдена.' }
     $roles=@('leader','follower','top','front')
     if ($Group -eq 'arms') { $roles=@('leader','follower') }
     if ($Group -eq 'cameras') { $roles=@('top','front') }
@@ -485,7 +523,7 @@ function Get-AvailableUsbNodes($Saved, [string]$Distro, [string]$Image, [string]
 }
 
 function Connect-UsbDevices($Config, [string]$Distro, [string]$Image, [string]$Root, [switch]$AllowPartial) {
-    if (-not (Get-Command usbipd -ErrorAction SilentlyContinue)) { throw 'Команда usbipd не найдена.' }
+    Ensure-Usbipd
     $kernel = (Invoke-Native docker @('info','--format','{{.KernelVersion}}')).Out
     if ($kernel -notmatch '(?i)WSL2') { throw 'Для USB требуется Docker Desktop с движком WSL2.' }
     if (-not $Distro) {
@@ -595,7 +633,7 @@ function Generate-HostProfiles([string]$Workspace,[string]$Image) {
     } finally { [void](Invoke-Native docker @('rm','-f',$probe) -AllowFailure) }
 }
 
-function Get-RerunFileHash([string]$Path) {
+function Get-So101FileHash([string]$Path) {
     $hash=[Security.Cryptography.SHA256]::Create()
     try {
         $stream=[IO.File]::OpenRead($Path)
@@ -610,13 +648,13 @@ function Get-RerunExecutable {
     $directory=Join-Path $env:LOCALAPPDATA "SO101Docker\Rerun\$version"
     $exe=Join-Path $directory 'rerun.exe'
     [void][IO.Directory]::CreateDirectory($directory)
-    if ((Test-Path -LiteralPath $exe -PathType Leaf) -and (Get-RerunFileHash $exe) -eq $sha256) { return $exe }
+    if ((Test-Path -LiteralPath $exe -PathType Leaf) -and (Get-So101FileHash $exe) -eq $sha256) { return $exe }
     $download=Join-Path $directory ([Guid]::NewGuid().ToString('N')+'.download')
     Write-Host 'Загрузка Rerun Viewer...' -ForegroundColor Cyan
     try {
         $url="https://github.com/rerun-io/rerun/releases/download/$version/rerun-cli-$version-x86_64-pc-windows-msvc.exe"
         Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $download
-        if ((Get-RerunFileHash $download) -ne $sha256) { throw 'Контрольная сумма Rerun Viewer не совпадает.' }
+        if ((Get-So101FileHash $download) -ne $sha256) { throw 'Контрольная сумма Rerun Viewer не совпадает.' }
         Move-Item -LiteralPath $download -Destination $exe -Force
     } finally {
         if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download -Force }
@@ -765,8 +803,9 @@ function Invoke-So101Launcher([string]$ProjectRoot,[string[]]$Arguments) {
             if ($item -and $item.State.Running) {
                 $confirm=Read-Host 'Настройка USB требует остановки текущего контейнера и его процессов. Остановить? [y/N]'
                 if ($confirm.Trim() -notmatch '^(?i:y|yes|да|д)$') { Write-Host 'Настройка отменена. Контейнер не изменён.' -ForegroundColor Yellow; return }
-                Stop-ManagedContainer $item
             }
+            Ensure-Usbipd
+            if ($item -and $item.State.Running) { Stop-ManagedContainer $item }
             Ensure-So101Image $image $root
             $existing=$null
             try { $existing=Read-UsbConfig $configPath }
