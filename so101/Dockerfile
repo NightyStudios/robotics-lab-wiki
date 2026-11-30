@@ -79,7 +79,7 @@ ENV HF_XET_CACHE=/tmp/so101-hf-xet
 LABEL org.opencontainers.image.title="SO-101 teleoperation environment" \
       org.opencontainers.image.description="SO-101 teleoperation and dataset recording; CPU only" \
       io.so101.lerobot.revision="${LEROBOT_REVISION}"
-LABEL io.so101.interface="19"
+LABEL io.so101.interface="20"
 
 WORKDIR /workspace
 USER robot

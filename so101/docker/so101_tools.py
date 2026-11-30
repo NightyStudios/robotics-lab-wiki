@@ -299,6 +299,8 @@ def main():
         print('  so101 setup-motors leader|follower')
         print('  so101 calibrate leader|follower')
         print('  so101 teleoperate [--cameras] [дополнительные параметры LeRobot]')
+        print('    --cameras передаёт кадры в Rerun. Откройте его командой so101 viewer на компьютере.')
+        print('    --display_data=false отключает передачу кадров.')
         print('  so101 dataset — запись и управление датасетами')
         print('  so101 rollout МОДЕЛЬ [--task ЗАДАЧА] [--duration СЕКУНДЫ] [--device cpu|cuda]')
         print('  so101 configs — показать каталог готовых конфигураций')
@@ -393,6 +395,13 @@ def main():
         if not available:
             raise ValueError(missing_ports(tuple(cameras) or CAMERA_ROLES))
         print_status(f'Камеры: {", ".join(available)}.', 37)
+        if not any(parse_arg(option, arguments) is not None
+                   for option in ('display_data', 'display_mode', 'display_ip', 'display_port')):
+            from so101_dataset import GRPC_PORT, ensure_viewer_server
+
+            ensure_viewer_server()
+            arguments.extend(('--display_data=true', '--display_ip=127.0.0.1', f'--display_port={GRPC_PORT}'))
+            print_status('Для просмотра кадров откройте so101 viewer в терминале компьютера.', 37)
         if available != cameras:
             missing = [role for role in cameras if role not in available]
             print_status(f'Недоступны камеры: {", ".join(missing)}.', 33, file=sys.stderr)

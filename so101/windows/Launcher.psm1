@@ -546,12 +546,12 @@ function Test-So101Image([string]$Image) {
     if ($result.Code -ne 0) { return $false }
     $imageInfo=@($result.Out | ConvertFrom-Json)[0]
     $labels=$imageInfo.Config.Labels
-    return ($labels -and $labels.PSObject.Properties['io.so101.interface'] -and $labels.'io.so101.interface' -eq '19')
+    return ($labels -and $labels.PSObject.Properties['io.so101.interface'] -and $labels.'io.so101.interface' -eq '20')
 }
 
 function Ensure-So101Image([string]$Image,[string]$Root) {
     if (Test-So101Image $Image) { return }
-    if ($Image -ne 'so101:cpu-v1') { throw 'Для указанного образа требуется интерфейс SO-101 версии 19.' }
+    if ($Image -ne 'so101:cpu-v1') { throw 'Для указанного образа требуется интерфейс SO-101 версии 20.' }
 
     $archive=Join-Path $Root 'so101-windows.tar'
     if (Test-Path -LiteralPath $archive -PathType Leaf) {
@@ -740,7 +740,7 @@ function Invoke-So101Launcher([string]$ProjectRoot,[string[]]$Arguments) {
             return
         }
         if (-not $item.Config.Labels.PSObject.Properties['io.so101.interface'] -or
-            $item.Config.Labels.'io.so101.interface' -ne '19') {
+            $item.Config.Labels.'io.so101.interface' -ne '20') {
             throw 'Запущен контейнер со старой версией SO-101.'
         }
         if (-not $renderer) { $renderer='vulkan' }
