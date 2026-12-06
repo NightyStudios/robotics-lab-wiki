@@ -67,7 +67,7 @@ COPY docker/bashrc.sh /etc/so101-bashrc
 COPY --chmod=755 docker/so101_tools.py /usr/local/bin/so101_tools.py
 COPY docker/so101_motors.py docker/so101_teleop.py docker/so101_dataset.py /usr/local/bin/
 COPY macos/bridge.py /opt/so101/bridge.py
-RUN sed -i 's/\r$//' /usr/local/bin/so101_tools.py \
+RUN sed -i 's/\r$//' /usr/local/bin/so101-entrypoint /etc/so101-bashrc /usr/local/bin/so101_tools.py /usr/local/bin/so101_motors.py /usr/local/bin/so101_teleop.py /usr/local/bin/so101_dataset.py /opt/so101/bridge.py \
     && ln -s /usr/local/bin/so101_tools.py /usr/local/bin/so101 \
     && printf '\n. /etc/so101-bashrc\n' >> /etc/bash.bashrc
 
@@ -79,7 +79,7 @@ ENV HF_XET_CACHE=/tmp/so101-hf-xet
 LABEL org.opencontainers.image.title="SO-101 teleoperation environment" \
       org.opencontainers.image.description="SO-101 teleoperation and dataset recording; CPU only" \
       io.so101.lerobot.revision="${LEROBOT_REVISION}"
-LABEL io.so101.interface="20"
+LABEL io.so101.interface="21"
 
 WORKDIR /workspace
 USER robot

@@ -88,7 +88,7 @@ def session_lock():
 def ensure_image():
     result = docker('image', 'inspect', '--format',
                     '{{.Architecture}} {{index .Config.Labels "io.so101.interface"}}', IMAGE, check=False)
-    if not result.returncode and result.stdout.strip() == 'amd64 20':
+    if not result.returncode and result.stdout.strip() == 'amd64 21':
         return
     status('Сборка образа SO-101...', 36)
     docker('build', '--platform', PLATFORM, '--build-arg', f'USER_UID={os.getuid()}',
