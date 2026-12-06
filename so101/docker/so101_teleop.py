@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import traceback
+from unittest.mock import patch
 
 from so101_motors import LOG_DIR, motor_error
 
@@ -96,7 +97,7 @@ def describe_error(error):
     return f'Сбой телеоперации ({type(error).__name__}).'
 
 
-def run(arguments, status):
+def run(arguments, status, *, preview_roles=()):
     output, errors = sys.stdout, sys.stderr
     console = TeleoperationConsole(status, output, errors)
     log_options = dict(mode='w', encoding='utf-8', prefix='teleoperate-', suffix='.log', delete=False)
@@ -136,12 +137,16 @@ def run(arguments, status):
                     raise
 
             def display(*values, **kwargs):
+                if preview_roles:
+                    return
                 print(*values, **kwargs)
                 # Explicit --display_data still shows its live joint table.
                 if values and 'file' not in kwargs and not str(values[0]).startswith('Teleop loop time:'):
                     print(*values, file=output, **kwargs)
 
             def move_cursor(lines):
+                if preview_roles:
+                    return
                 move_cursor_up(lines)
                 if lines > 1 and output.isatty():
                     print(f'\033[{lines}A', end='', file=output)
@@ -151,7 +156,20 @@ def run(arguments, status):
             upstream.print = display
             upstream.move_cursor_up = move_cursor
             try:
-                upstream.main()
+                if preview_roles:
+                    from so101_dataset import live_preview
+
+                    start, show, finish = live_preview(preview_roles)
+                    try:
+                        with patch.multiple(
+                            upstream, init_visualization=start, log_visualization_data=show,
+                            shutdown_visualization=finish,
+                        ):
+                            upstream.main()
+                    finally:
+                        finish()
+                else:
+                    upstream.main()
             finally:
                 upstream.init_logging = init_logging
                 upstream.teleop_loop = teleop_loop

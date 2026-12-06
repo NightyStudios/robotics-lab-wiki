@@ -8,6 +8,7 @@ import logging
 import math
 import os
 from pathlib import Path
+from queue import Empty, Full, Queue
 import re
 import socket
 import subprocess
@@ -216,35 +217,51 @@ def publish_preview(stream, observation, roles):
 
 
 def live_preview(roles):
-    stream = None
-    disabled = False
+    pending = Queue(maxsize=1)
+    finished = Event()
     next_frame = 0.0
+    worker = None
 
-    def start(*_args, **_kwargs):
-        nonlocal stream, disabled
+    def send_frames():
         try:
             stream = open_preview(roles)
+            while not finished.is_set() or not pending.empty():
+                try:
+                    observation = pending.get(timeout=PREVIEW_INTERVAL)
+                except Empty:
+                    continue
+                publish_preview(stream, observation, roles)
+            stream.flush(timeout_sec=1)
         except Exception:
-            logging.exception('Не удалось открыть поток предпросмотра Rerun.')
-            disabled = True
+            logging.exception('Сбой предпросмотра Rerun.')
+        finally:
+            finished.set()
+
+    def start(*_args, **_kwargs):
+        nonlocal worker
+        worker = Thread(target=send_frames, daemon=True)
+        worker.start()
 
     def display(_mode, observation=None, **_options):
-        nonlocal next_frame, disabled
+        nonlocal next_frame
+        if observation is None or worker is None or finished.is_set():
+            return
         now = time.monotonic()
-        if stream is not None and not disabled and observation is not None and now >= next_frame:
-            next_frame = now + PREVIEW_INTERVAL
-            try:
-                publish_preview(stream, observation, roles)
-            except Exception:
-                logging.exception('Не удалось отправить кадры в Rerun.')
-                disabled = True
+        if now < next_frame:
+            return
+        next_frame = now + PREVIEW_INTERVAL
+        try:
+            pending.put_nowait(observation)
+        except Full:
+            # A slow viewer must never delay recording or motor control.
+            pass
 
     def finish(*_args, **_kwargs):
-        if stream is not None:
-            try:
-                stream.flush(timeout_sec=1)
-            except Exception:
-                logging.exception('Не удалось завершить предпросмотр Rerun.')
+        if finished.is_set():
+            return
+        finished.set()
+        if worker is not None:
+            worker.join(timeout=0.25)
 
     return start, display, finish
 

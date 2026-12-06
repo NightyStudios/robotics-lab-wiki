@@ -18,4 +18,4 @@ if ! command -v uv >/dev/null; then
     printf 'Ошибка: не найден uv.\n' >&2
     exit 1
 fi
-exec uv run --quiet --script "$base/launcher.py" "$@"
+exec uv run --quiet --script "$base/../support/macos/launcher.py" "$@"

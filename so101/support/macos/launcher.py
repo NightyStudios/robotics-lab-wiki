@@ -22,8 +22,8 @@ from uuid import uuid4
 from bridge import ARMS, CAMERAS, CAMERA_ATTEMPTS, CAMERA_WARMUP, atomic_json
 from mac_cameras import camera_inventory, camera_key, resolve_camera
 
-PLATFORM_DIR = Path(__file__).resolve().parent
-PROJECT = PLATFORM_DIR.parent
+SUPPORT_DIR = Path(__file__).resolve().parent
+PROJECT = SUPPORT_DIR.parents[1]
 sys.path.insert(0, str(PROJECT))
 from host_viewer import open_viewer
 STATE = PROJECT / '.launcher'
@@ -287,7 +287,7 @@ def bridge_ports(devices, runtime):
     with (STATE / 'usb-bridge.log').open('ab') as stream:
         stream.write(f'\nСессия {runtime.name}\n'.encode())
         process = subprocess.Popen(
-            [sys.executable, str(PLATFORM_DIR / 'bridge.py'), 'host', str(runtime)],
+            [sys.executable, str(SUPPORT_DIR / 'bridge.py'), 'host', str(runtime)],
             cwd=PROJECT, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, start_new_session=True,
         )
     cameras_count = sum(role in CAMERAS for role in devices)

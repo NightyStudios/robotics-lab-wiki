@@ -15,7 +15,7 @@ function Get-UpdatedLauncherPath([string]$Original, [string]$Previous, [string]$
 }
 
 function Install-LauncherPath {
-    $directory = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+    $directory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\windows'))
     if (-not (Test-Path -LiteralPath (Join-Path $directory 'so101.cmd'))) {
         throw 'Файл so101.cmd не найден в папке установщика.'
     }

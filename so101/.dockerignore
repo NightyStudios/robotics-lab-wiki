@@ -7,5 +7,6 @@
 !docker/so101_motors.py
 !docker/so101_teleop.py
 !docker/so101_dataset.py
-!macos/
-!macos/bridge.py
+!support/
+!support/macos/
+!support/macos/bridge.py

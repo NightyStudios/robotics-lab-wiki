@@ -233,6 +233,8 @@ def rollout(arguments):
     parser.add_argument('--duration', type=float, default=10, metavar='СЕКУНДЫ')
     parser.add_argument('--device', choices=('cpu', 'cuda'), default='cpu',
                         help='Устройство для модели. По умолчанию cpu.')
+    parser.add_argument('--camera-map', action='append', metavar='РОЛЬ=ИМЯ',
+                        help='Передать камеру SO-101 под именем из чекпоинта. Флаг можно повторить.')
     args = parser.parse_args(arguments or ['--help'])
     if not math.isfinite(args.duration) or args.duration <= 0:
         raise ValueError('Длительность должна быть положительным числом.')
@@ -272,12 +274,29 @@ def rollout(arguments):
     image_prefix = 'observation.images.'
     roles = [key.removeprefix(image_prefix) for key in (config.get('input_features') or {})
              if key.startswith(image_prefix) and not key.startswith(image_prefix + 'empty_camera_')]
-    if unknown := [role for role in roles if role not in CAMERA_ROLES]:
-        raise ValueError(f'Модель ожидает неподдерживаемые камеры: {", ".join(unknown)}.')
-    available = available_cameras(robot.get('cameras', {}))
-    if missing := [role for role in roles if role not in available]:
+    if args.camera_map:
+        camera_map = {}
+        for assignment in args.camera_map:
+            role, _, model_name = assignment.partition('=')
+            if role not in CAMERA_ROLES or not model_name:
+                raise ValueError(f'Неверное сопоставление камеры: {assignment}.')
+            if model_name not in roles:
+                raise ValueError(f'Камера {model_name} отсутствует в конфигурации модели.')
+            if role in camera_map or model_name in camera_map.values():
+                raise ValueError(f'Повторяющееся сопоставление камеры: {assignment}.')
+            camera_map[role] = model_name
+        if policy_type == 'act' and set(camera_map.values()) != set(roles):
+            raise ValueError('Модель ACT требует сопоставить все камеры чекпоинта.')
+    else:
+        if unknown := [role for role in roles if role not in CAMERA_ROLES]:
+            raise ValueError(f'Модель ожидает неподдерживаемые камеры: {", ".join(unknown)}.')
+        camera_map = {role: role for role in roles}
+
+    cameras = robot.get('cameras', {})
+    available = available_cameras({role: cameras[role] for role in camera_map if role in cameras})
+    if missing := [role for role in camera_map if role not in available]:
         raise ValueError(missing_ports(missing))
-    robot['cameras'] = {role: available[role] for role in roles}
+    robot['cameras'] = {model_name: available[role] for role, model_name in camera_map.items()}
 
     print_status('Загрузка модели. После подключения /start запускает движение, /stop его останавливает.', 36)
     with tempfile.TemporaryDirectory(prefix='so101-rollout-') as directory:
@@ -389,6 +408,7 @@ def main():
         return run(command, role, arguments, print_status)
     from so101_teleop import run
 
+    preview_roles = ()
     if with_cameras:
         cameras = teleop_profile['robot']['cameras']
         available = available_cameras(cameras)
@@ -397,10 +417,8 @@ def main():
         print_status(f'Камеры: {", ".join(available)}.', 37)
         if not any(parse_arg(option, arguments) is not None
                    for option in ('display_data', 'display_mode', 'display_ip', 'display_port')):
-            from so101_dataset import GRPC_PORT, ensure_viewer_server
-
-            ensure_viewer_server()
-            arguments.extend(('--display_data=true', '--display_ip=127.0.0.1', f'--display_port={GRPC_PORT}'))
+            preview_roles = tuple(available)
+            arguments.append('--display_data=true')
             print_status('Для просмотра кадров откройте so101 viewer в терминале компьютера.', 37)
         if available != cameras:
             missing = [role for role in cameras if role not in available]
@@ -409,8 +427,9 @@ def main():
             with tempfile.TemporaryDirectory(prefix='so101-teleoperate-') as directory:
                 active_profile = Path(directory) / profile.name
                 atomic_json(active_profile, teleop_profile)
-                return run([f'--config_path={active_profile}', *arguments[1:]], print_status)
-    return run(arguments, print_status)
+                return run([f'--config_path={active_profile}', *arguments[1:]], print_status,
+                           preview_roles=preview_roles)
+    return run(arguments, print_status, preview_roles=preview_roles)
 
 
 if __name__ == '__main__':
