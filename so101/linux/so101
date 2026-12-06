@@ -19,7 +19,7 @@ import time
 
 SOURCE = Path(__file__).resolve()
 ROOT = SOURCE.parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'support'))
 from host_viewer import open_viewer
 STATE = ROOT / '.launcher'
 CONFIG = STATE / 'usb.json'
@@ -78,7 +78,7 @@ print(json.dumps(devices))
 
 HELP = '''SO-101 · команды вне контейнера
   so101 start [--no-usb] [--no-shell]
-  so101 setup-usb [--arms | --cameras]
+  so101 setup-usb [--arms [leader|follower] | --cameras]
   so101 setup-usb --arm-role leader|follower
   so101 setup-usb --camera-role top|front
   so101 status
@@ -133,7 +133,7 @@ def ensure_image():
     if image_ready():
         return
     status('Сборка образа SO-101...', 36)
-    docker('build', '--tag', IMAGE, ROOT, capture=False, timeout=None)
+    docker('build', '--tag', IMAGE, ROOT / 'support', capture=False, timeout=None)
     if not image_ready():
         raise RuntimeError(f'Несовместимый образ SO-101. Требуется интерфейс {INTERFACE} для amd64.')
 
@@ -495,13 +495,17 @@ def main():
     start_parser.add_argument('--no-shell', action='store_true')
     setup_parser = routes.add_parser('setup-usb', add_help=False, allow_abbrev=False)
     group = setup_parser.add_mutually_exclusive_group()
-    group.add_argument('--arms', action='store_true')
+    group.add_argument('--arms', nargs='?', const=True, choices=ARMS)
     group.add_argument('--cameras', action='store_true')
     setup_parser.add_argument('--arm-role', choices=ARMS)
     setup_parser.add_argument('--camera-role', choices=CAMERAS)
     for command in ('status', 'stop', 'viewer', '_install'):
         routes.add_parser(command, add_help=False)
     args = parser.parse_args(arguments)
+    if args.command == 'setup-usb' and args.arms in ARMS:
+        if args.arm_role and args.arm_role != args.arms:
+            raise ValueError('Указаны разные роли руки.')
+        args.arm_role = args.arms
     if args.command == 'start':
         return start(args)
     if args.command == 'viewer':

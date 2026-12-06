@@ -563,7 +563,7 @@ function Ensure-So101Image([string]$Image,[string]$Root) {
     }
 
     Write-Host 'Сборка или обновление образа SO-101. Первая сборка может занять несколько минут.' -ForegroundColor Cyan
-    & docker build --tag $Image $Root
+    & docker build --tag $Image (Join-Path $Root 'support')
     if ($LASTEXITCODE -ne 0) { throw 'Сборка образа завершилась ошибкой. Контейнер не удалён.' }
 }
 
@@ -656,14 +656,25 @@ function Invoke-So101Launcher([string]$ProjectRoot,[string[]]$Arguments) {
     }
     for ($index=0; $index -lt $Arguments.Count; $index++) {
         switch ($Arguments[$index]) {
-            '--arms' { $arms=$true; $group='arms' }
+            '--arms' {
+                $arms=$true; $group='arms'
+                if ($index+1 -lt $Arguments.Count -and $Arguments[$index+1] -notlike '-*') {
+                    $index++
+                    $role=$Arguments[$index].ToLowerInvariant()
+                    if ($role -notin @('leader','follower')) { throw 'Параметр --arms принимает leader или follower.' }
+                    if ($armRole -and $armRole -ne $role) { throw 'Указаны разные роли руки.' }
+                    $armRole=$role
+                }
+            }
             '--cameras' { $cameras=$true; $group='cameras' }
             '--arm-role' {
                 $index++
                 if ($index -ge $Arguments.Count -or $Arguments[$index] -notin @('leader','follower')) {
                     throw 'Отсутствует или недопустимо значение --arm-role. Допустимые значения: leader, follower.'
                 }
-                $armRole=$Arguments[$index].ToLowerInvariant()
+                $role=$Arguments[$index].ToLowerInvariant()
+                if ($armRole -and $armRole -ne $role) { throw 'Указаны разные роли руки.' }
+                $armRole=$role
             }
             '--camera-role' {
                 $index++
@@ -696,7 +707,7 @@ function Invoke-So101Launcher([string]$ProjectRoot,[string[]]$Arguments) {
     if ($command -eq 'help') {
         Write-Host 'команды вне контейнера' -ForegroundColor White
         Write-Host '  so101 start [--no-usb] [--no-shell] [--distro Ubuntu] [--camera-format MJPG|YUYV]' -ForegroundColor White
-        Write-Host '  so101 setup-usb [--arms | --cameras] [--arm-role leader|follower] [--camera-role top|front] [--distro Ubuntu]' -ForegroundColor White
+        Write-Host '  so101 setup-usb [--arms [leader|follower] | --cameras] [--arm-role leader|follower] [--camera-role top|front] [--distro Ubuntu]' -ForegroundColor White
         Write-Host '  so101 stop' -ForegroundColor White
         Write-Host '  so101 status' -ForegroundColor White
         Write-Host '  so101 viewer [--renderer vulkan|gl]' -ForegroundColor White

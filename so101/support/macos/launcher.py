@@ -24,7 +24,7 @@ from mac_cameras import camera_inventory, camera_key, resolve_camera
 
 SUPPORT_DIR = Path(__file__).resolve().parent
 PROJECT = SUPPORT_DIR.parents[1]
-sys.path.insert(0, str(PROJECT))
+sys.path.insert(0, str(SUPPORT_DIR.parent))
 from host_viewer import open_viewer
 STATE = PROJECT / '.launcher'
 CONFIG = STATE / 'usb.json'
@@ -92,7 +92,7 @@ def ensure_image():
         return
     status('Сборка образа SO-101...', 36)
     docker('build', '--platform', PLATFORM, '--build-arg', f'USER_UID={os.getuid()}',
-           '--tag', IMAGE, PROJECT, capture=False, timeout=None)
+           '--tag', IMAGE, SUPPORT_DIR.parent, capture=False, timeout=None)
 
 
 def read_config():
@@ -412,7 +412,7 @@ class Parser(argparse.ArgumentParser):
 
 HELP = '''SO-101 · команды вне контейнера
   so101 start [--no-usb] [--no-shell]
-  so101 setup-usb [--arms | --cameras]
+  so101 setup-usb [--arms [leader|follower] | --cameras]
   so101 setup-usb --arm-role leader|follower
   so101 setup-usb --camera-role top|front
   so101 status
@@ -433,7 +433,7 @@ def main():
     start_parser.add_argument('--no-shell', action='store_true')
     setup_parser = routes.add_parser('setup-usb', add_help=False, allow_abbrev=False)
     groups = setup_parser.add_mutually_exclusive_group()
-    groups.add_argument('--arms', action='store_true')
+    groups.add_argument('--arms', nargs='?', const=True, choices=ARMS)
     groups.add_argument('--cameras', action='store_true')
     setup_parser.add_argument('--arm-role', choices=ARMS)
     setup_parser.add_argument('--camera-role', choices=CAMERAS)
@@ -443,6 +443,10 @@ def main():
         print(HELP)
         return 0
     args = parser.parse_args(arguments)
+    if args.command == 'setup-usb' and args.arms in ARMS:
+        if args.arm_role and args.arm_role != args.arms:
+            raise ValueError('Указаны разные роли руки.')
+        args.arm_role = args.arms
     if args.command == 'start':
         return start(args)
     if args.command == 'viewer':

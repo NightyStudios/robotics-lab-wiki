@@ -66,7 +66,7 @@ COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/so101-entrypoint
 COPY docker/bashrc.sh /etc/so101-bashrc
 COPY --chmod=755 docker/so101_tools.py /usr/local/bin/so101_tools.py
 COPY docker/so101_motors.py docker/so101_teleop.py docker/so101_dataset.py /usr/local/bin/
-COPY support/macos/bridge.py /opt/so101/bridge.py
+COPY macos/bridge.py /opt/so101/bridge.py
 RUN sed -i 's/\r$//' /usr/local/bin/so101_tools.py \
     && ln -s /usr/local/bin/so101_tools.py /usr/local/bin/so101 \
     && printf '\n. /etc/so101-bashrc\n' >> /etc/bash.bashrc
