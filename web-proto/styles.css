@@ -158,12 +158,13 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
   content: ''; position: absolute; z-index: -2; inline-size: min(100%, 18rem); aspect-ratio: 1;
   background: radial-gradient(ellipse, color-mix(in srgb, var(--robot-signal) 16%, transparent), transparent 69%);
 }
-.robot-stage::after {
-  content: ''; position: absolute; z-index: -1; bottom: 1.55em;
+.robot { position: relative; inline-size: 11em; block-size: 12em; perspective: 38em; }
+.robot::before {
+  content: ''; position: absolute; z-index: -1; inset-block-end: -.75em;
+  inset-inline: 0; margin-inline: auto;
   inline-size: 10.1em; block-size: 1.65em; border-radius: 50%;
   background: #14222d90; filter: blur(.58em);
 }
-.robot { position: relative; inline-size: 11em; block-size: 12em; perspective: 38em; }
 .robot-neck {
   position: absolute; left: 4.35em; top: 7.18em; inline-size: 2.3em; block-size: 2.35em;
   border: .13em solid #19242f; border-radius: .45em;
@@ -232,7 +233,6 @@ button:disabled { color: var(--muted); background: var(--inset); cursor: default
   .catalog-layout { grid-template-columns: minmax(0, 1fr) minmax(15rem, 18rem); gap: clamp(1.5rem, 5vw, 3rem); }
   .catalog-list { padding-top: 2.9rem; }
   .robot-stage { min-block-size: 16.75rem; }
-  .robot-stage::after { bottom: 2.3em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .robot-head, .robot-eyes { transform: none; }
@@ -565,22 +565,6 @@ html:has(.photo-viewer[open]) { overflow: hidden; }
 }
 @media (min-width: 42rem) {
   .catalog-chat { inline-size: 28rem; justify-self: end; margin-inline: 0; }
-}
-@supports (grid-template-rows: subgrid) {
-  @media (min-width: 42rem) {
-    .catalog-layout[data-catalog-search] { grid-template-rows: auto auto auto; row-gap: 0; }
-    .catalog-layout[data-catalog-search] .catalog-list {
-      grid-area: 2 / 1; align-self: center; padding: 0 0 var(--robot-stage-bottom);
-    }
-    .catalog-assistant {
-      grid-area: 1 / 2 / span 3;
-      grid-template-rows: subgrid; align-self: stretch;
-    }
-    .robot-trigger { grid-row: 1 / span 2; grid-template-rows: subgrid; row-gap: 0; }
-    .robot-trigger .robot-hint { grid-row: 1; margin-block-end: 1.25rem; }
-    .robot-trigger .robot { grid-row: 2; }
-    .catalog-chat { grid-row: 3; }
-  }
 }
 .catalog-chat-header {
   display: flex; align-items: center; gap: .7rem; padding: .55rem .75rem;
